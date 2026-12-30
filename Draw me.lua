@@ -1,4 +1,3 @@
-```
 --FEScriptzzBOII
 local Rayfield = loadstring(game:HttpGet("https://sirius.menu/rayfield"))()
 local modules = {}
@@ -999,10 +998,6 @@ modules["modules.standard.jpeg"] = function()
 	function Extend(V, T)
 		if (T == 0) then return 0 end
 		return V < bit32.lshift(1, (T - 1)) and V - bit32.lshift(1, T) + 1 or V
-
-```
-
-```
 	end
 	function ScanDimensions(ComponantsInScan, ComponantParameters, ImageInfo)
 		local ScanHMax = 1
@@ -1652,260 +1647,461 @@ local function search_images(query, offset)
 	return ok and data.results or nil
 end
 
--- Rayfield interface: Auto Draw / Spray Paint
-local GuiService = game:GetService("GuiService")
-local Players = game:GetService("Players")
-local busy = false
-local results, selected = {}, nil
-local pendingUrl, searchQuery = "", ""
+-- custom search window (transparent black, iOS style)
+local TweenService = game:GetService("TweenService")
+local asset = getcustomasset or getsynasset
+local BG, PANEL, FIELD = Color3.new(0, 0, 0), Color3.fromRGB(40, 40, 42), Color3.fromRGB(62, 62, 66)
+local ACCENT, GREEN, RED = Color3.fromRGB(10, 132, 255), Color3.fromRGB(48, 209, 88), Color3.fromRGB(255, 69, 58)
+local WHITE, GREY = Color3.fromRGB(255, 255, 255), Color3.fromRGB(165, 165, 170)
+local SPRING, SMOOTH = Enum.EasingStyle.Back, Enum.EasingStyle.Quint
 
-local function rgb(v) return Color3.fromRGB(v, v, v) end
-local theme = { TextColor = rgb(240) }
-for keys, shade in pairs({
-    ["Background NotificationBackground Shadow"] = 0,
-    ["Topbar ElementBackground SecondaryElementBackground InputBackground"] = 14,
-    ["ElementBackgroundHover TabBackground DropdownUnselected ToggleBackground SliderBackground"] = 26,
-    ["ElementStroke SecondaryElementStroke TabStroke InputStroke SliderStroke DropdownSelected"] = 45,
-    ["TabBackgroundSelected NotificationActionsBackground"] = 225,
-    ["SelectedTabTextColor"] = 0,
-    ["TabTextColor PlaceholderColor"] = 170,
-    ["SliderProgress ToggleEnabled ToggleEnabledStroke"] = 120,
-    ["ToggleDisabled ToggleDisabledStroke"] = 70,
-    ["ToggleEnabledOuterStroke ToggleDisabledOuterStroke"] = 40,
-}) do
-    for key in keys:gmatch("%S+") do theme[key] = rgb(shade) end
+local function new(class, props, parent)
+	local o = Instance.new(class)
+	for k, v in pairs(props) do o[k] = v end
+	o.Parent = parent
+	return o
+end
+local function tween(o, time, props, style)
+	local t = TweenService:Create(o, TweenInfo.new(time, style or SMOOTH, Enum.EasingDirection.Out), props)
+	t:Play()
+	return t
+end
+local function corner(o, r) new("UICorner", { CornerRadius = UDim.new(0, r or 14) }, o) return o end
+local function frame(x, y, w, h, color, parent)
+	return corner(new("Frame", { Position = UDim2.fromOffset(x, y), Size = UDim2.fromOffset(w, h), BackgroundColor3 = color, BackgroundTransparency = 0.45, BorderSizePixel = 0 }, parent), 18)
+end
+local function label(text, x, y, w, h, parent, size, color, bold)
+	return new("TextLabel", {
+		Text = text, Position = UDim2.fromOffset(x, y), Size = UDim2.fromOffset(w, h), BackgroundTransparency = 1,
+		TextColor3 = color or WHITE, Font = bold and Enum.Font.BuilderSansBold or Enum.Font.BuilderSansMedium, TextSize = size or 14,
+		TextXAlignment = Enum.TextXAlignment.Left, TextWrapped = true,
+	}, parent)
+end
+local function springy(o)
+	local s = new("UIScale", {}, o)
+	o.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			tween(s, 0.1, { Scale = 0.92 })
+		elseif input.UserInputType == Enum.UserInputType.MouseMovement then
+			tween(s, 0.15, { Scale = 1.04 })
+		end
+	end)
+	local function release() tween(s, 0.35, { Scale = 1 }, SPRING) end
+	o.InputEnded:Connect(release)
+	return s
+end
+local function button(text, x, y, w, h, color, parent)
+	local b = new("TextButton", {
+		Text = text, Position = UDim2.fromOffset(x, y), Size = UDim2.fromOffset(w, h), BackgroundColor3 = color,
+		BackgroundTransparency = color == PANEL and 0.25 or 0.05, AutoButtonColor = false,
+		TextColor3 = WHITE, Font = Enum.Font.BuilderSansBold, TextSize = 15, BorderSizePixel = 0,
+	}, parent)
+	corner(b, math.floor(h / 2))
+	springy(b)
+	return b
 end
 
+local gui = new("ScreenGui", { Name = "DrawMeSearch", ResetOnSpawn = false, Enabled = false, DisplayOrder = 999 })
+local ok = pcall(function() gui.Parent = gethui and gethui() or game:GetService("CoreGui") end)
+if not ok then gui.Parent = game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui") end
+local FULL, PILL = UDim2.fromOffset(580, 396), UDim2.fromOffset(230, 48)
+local main = corner(new("Frame", {
+	Size = FULL, AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0.5, -198),
+	BackgroundColor3 = BG, BackgroundTransparency = 0.3, Active = true, ClipsDescendants = true,
+}, gui), 30)
+local view = workspace.CurrentCamera.ViewportSize
+local fit = math.min(1, view.X / 600, view.Y / 416)
+local windowScale = new("UIScale", { Scale = fit }, main)
+
+local title = label("Images", 20, 6, 440, 36, main, 22, WHITE, true)
+title.Active = true
+local body = new("Frame", { Position = UDim2.fromOffset(0, 10), Size = UDim2.fromOffset(580, 386), BackgroundTransparency = 1 }, main)
+local minBtn = button("–", 0, 0, 30, 30, PANEL, main)
+minBtn.Position = UDim2.new(1, -78, 0, 9)
+local closeBtn = button("✕", 0, 0, 30, 30, PANEL, main)
+closeBtn.Position = UDim2.new(1, -40, 0, 9)
+
+local minimized, anim = false, 0
+local function setMinimized(value)
+	minimized = value
+	anim += 1
+	local mine = anim
+	minBtn.Text = value and "+" or "–"
+	if value then
+		body.Visible = false
+		tween(main, 0.4, { Size = PILL })
+	else
+		tween(main, 0.45, { Size = FULL }, SPRING)
+		task.delay(0.25, function() if mine == anim then body.Visible = true end end)
+	end
+end
+local function openSearch()
+	anim += 1
+	gui.Enabled = true
+	windowScale.Scale = fit * 0.7
+	tween(windowScale, 0.45, { Scale = fit }, SPRING)
+	if not minimized then body.Visible = true main.Size = FULL end
+end
+local function closeSearch()
+	anim += 1
+	local mine = anim
+	tween(windowScale, 0.18, { Scale = fit * 0.7 })
+	task.delay(0.18, function() if mine == anim then gui.Enabled = false end end)
+end
+minBtn.Activated:Connect(function() setMinimized(not minimized) end)
+closeBtn.Activated:Connect(closeSearch)
+
+local box = corner(new("TextBox", {
+	PlaceholderText = "🔍  Search images", Text = "", ClearTextOnFocus = false, PlaceholderColor3 = GREY,
+	Position = UDim2.fromOffset(12, 44), Size = UDim2.fromOffset(340, 34), BackgroundColor3 = PANEL, BackgroundTransparency = 0.25,
+	TextColor3 = WHITE, Font = Enum.Font.BuilderSansMedium, TextSize = 16, BorderSizePixel = 0,
+}, body), 17)
+local go = button("Search Image on Internet", 360, 44, 208, 34, ACCENT, body)
+local chips = {}
+for i, word in ipairs({ "cat", "dog", "flower", "car", "landscape" }) do
+	chips[word] = button(word, 12 + (i - 1) * 76, 86, 70, 24, PANEL, body)
+end
+
+local gridBack = frame(12, 118, 372, 214, PANEL, body)
+local grid = new("ScrollingFrame", {
+	Position = UDim2.fromOffset(8, 8), Size = UDim2.new(1, -12, 1, -16), BackgroundTransparency = 1, BorderSizePixel = 0,
+	ScrollBarThickness = 3, ScrollBarImageTransparency = 0.5, CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y,
+}, gridBack)
+new("UIGridLayout", { CellSize = UDim2.fromOffset(112, 96), CellPadding = UDim2.fromOffset(8, 8), SortOrder = Enum.SortOrder.LayoutOrder }, grid)
+new("UIPadding", { PaddingLeft = UDim.new(0, 2), PaddingTop = UDim.new(0, 2) }, grid)
+local empty = label("Search or tap a suggestion to start", 20, 80, 332, 50, gridBack, 16, GREY)
+empty.TextXAlignment = Enum.TextXAlignment.Center
+
+local side = frame(392, 118, 176, 214, PANEL, body)
+local preview = corner(new("ImageLabel", {
+	Position = UDim2.fromOffset(8, 8), Size = UDim2.fromOffset(160, 114), BackgroundColor3 = PANEL, BackgroundTransparency = 0.4,
+	ScaleType = Enum.ScaleType.Fit, BorderSizePixel = 0,
+}, side))
+local previewScale = new("UIScale", {}, preview)
+local info = label("Tap a picture to preview it", 8, 126, 160, 38, side, 13, GREY)
+local drawBtn = button("Draw it", 8, 170, 160, 36, FIELD, side)
+
+local prev = button("‹", 12, 340, 44, 28, PANEL, body)
+local pageLabel = label("", 60, 340, 56, 28, body, 13, GREY)
+pageLabel.TextXAlignment = Enum.TextXAlignment.Center
+local nextPage = button("›", 120, 340, 44, 28, PANEL, body)
+local status = label("", 176, 340, 308, 28, body, 13, GREY)
+status.TextTruncate = Enum.TextTruncate.AtEnd
+setStatus = function(text) status.Text = text end
+local stop = button("Stop", 496, 340, 72, 28, RED, body)
+-- home indicator
+corner(new("Frame", { Position = UDim2.fromOffset(225, 375), Size = UDim2.fromOffset(130, 4), BackgroundColor3 = WHITE, BackgroundTransparency = 0.35, BorderSizePixel = 0 }, body), 2)
+
+local results, selected, selectedStroke = {}, nil, nil
+local page, searchId = 1, 0
+local PER_PAGE = 12
+local thumbFiles = {}
+
+local function show_page()
+	searchId += 1
+	local mine = searchId
+	selected, selectedStroke = nil, nil
+	preview.Image, info.Text, drawBtn.BackgroundColor3 = "", "Tap a picture to preview it", FIELD
+	for _, c in ipairs(grid:GetChildren()) do
+		if c:IsA("GuiButton") then c:Destroy() end
+	end
+	for _, file in ipairs(thumbFiles) do
+		if delfile then pcall(delfile, file) end
+	end
+	thumbFiles = {}
+	grid.CanvasPosition = Vector2.zero
+	empty.Visible = false
+	for i = 1, PER_PAGE do
+		local item = results[(page - 1) * PER_PAGE + i]
+		if not item then break end
+		local cell = corner(new("ImageButton", {
+			LayoutOrder = i, BackgroundColor3 = PANEL, BackgroundTransparency = 0.25, ScaleType = Enum.ScaleType.Fit, BorderSizePixel = 0,
+			AutoButtonColor = false,
+		}, grid))
+		local pop = springy(cell)
+		pop.Scale = 0
+		task.delay(i * 0.035, function() tween(pop, 0.35, { Scale = 1 }, SPRING) end)
+		local name = label(item.title or "image", 4, 4, 104, 88, cell, 10, GREY)
+		name.TextXAlignment = Enum.TextXAlignment.Center
+		local stroke = new("UIStroke", { Color = ACCENT, Thickness = 3, Enabled = false, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, cell)
+		cell.Activated:Connect(function()
+			if selectedStroke then selectedStroke.Enabled = false end
+			selected, selectedStroke, stroke.Enabled = item, stroke, true
+			picked = { url = item.image, thumb = item.thumbnail, big = (item.width or 0) * (item.height or 0) > 1500000 }
+			preview.Image = cell.Image
+			previewScale.Scale = 0.8
+			tween(previewScale, 0.35, { Scale = 1 }, SPRING)
+			info.Text = (item.title or "image"):sub(1, 40) .. "\n" .. tostring(item.width) .. " x " .. tostring(item.height)
+			tween(drawBtn, 0.25, { BackgroundColor3 = ACCENT })
+		end)
+		if asset and writefile and item.thumbnail then
+			task.spawn(function()
+				local data = fetch(item.thumbnail)
+				local kind = image_type(data)
+				if not kind or mine ~= searchId then return end
+				pcall(function()
+					local file = "drawme_thumb_" .. mine .. "_" .. i .. "." .. kind:lower()
+					writefile(file, data)
+					table.insert(thumbFiles, file)
+					cell.Image = asset(file)
+					name.Visible = false
+					if selected == item then preview.Image = cell.Image end
+				end)
+			end)
+		end
+	end
+	pageLabel.Text = page .. " / " .. math.max(1, math.ceil(#results / PER_PAGE))
+	status.Text = "pick a picture"
+end
+
+local searching = false
+local function do_search()
+	if searching or box.Text:match("^%s*$") then return end
+	searching = true
+	local query = box.Text
+	status.Text, go.Text = "searching...", "..."
+	task.spawn(function()
+		local good, found = pcall(search_images, query, 0)
+		searching, go.Text = false, "Search Image on Internet"
+		if not good or not found or #found == 0 then
+			status.Text = "nothing found, wait a bit and retry"
+			return
+		end
+		results, page = found, 1
+		show_page()
+	end)
+end
+go.Activated:Connect(do_search)
+box.FocusLost:Connect(function(enter) if enter then do_search() end end)
+for word, chip in pairs(chips) do
+	chip.Activated:Connect(function() box.Text = word do_search() end)
+end
+prev.Activated:Connect(function() if page > 1 then page -= 1 show_page() end end)
+nextPage.Activated:Connect(function() if page * PER_PAGE < #results then page += 1 show_page() end end)
+stop.Activated:Connect(function() job += 1 status.Text = "stopped" end)
+drawBtn.Activated:Connect(function()
+	if not selected then status.Text = "pick a picture first" return end
+	draw(selected.image, selected.thumbnail, selected.width, selected.height)
+end)
+
+-- dragging (mouse and touch)
+local dragInput, dragStart, startPos
+title.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+		dragInput, dragStart, startPos = input, input.Position, main.Position
+		input.Changed:Connect(function()
+			if input.UserInputState == Enum.UserInputState.End then dragInput = nil end
+		end)
+	end
+end)
+UserInputService.InputChanged:Connect(function(input)
+	if dragInput and (input.UserInputType == Enum.UserInputType.MouseMovement or input == dragInput) then
+		local d = input.Position - dragStart
+		main.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
+	end
+end)
+
+-- main menu (Rayfield)
 local rayNotify = Rayfield.Notify
-function Rayfield:Notify(data)
-    if data and data.Title == "Interface Hidden" then return end
-    return rayNotify(self, data)
+function Rayfield:Notify(data) -- skip the "Interface Hidden" popup
+	if data and data.Title == "Interface Hidden" then return end
+	return rayNotify(self, data)
 end
-
+local function rgb(v) return Color3.fromRGB(v, v, v) end
+local black = { TextColor = rgb(240) }
+for keys, shade in pairs({
+	["Background NotificationBackground Shadow"] = 0,
+	["Topbar ElementBackground SecondaryElementBackground InputBackground"] = 14,
+	["ElementBackgroundHover TabBackground DropdownUnselected ToggleBackground SliderBackground"] = 26,
+	["ElementStroke SecondaryElementStroke TabStroke InputStroke SliderStroke DropdownSelected"] = 45,
+	["TabBackgroundSelected NotificationActionsBackground"] = 225,
+	["SelectedTabTextColor"] = 0,
+	["TabTextColor PlaceholderColor"] = 170,
+	["SliderProgress ToggleEnabled ToggleEnabledStroke"] = 120,
+	["ToggleDisabled ToggleDisabledStroke"] = 70,
+	["ToggleEnabledOuterStroke ToggleDisabledOuterStroke"] = 40,
+}) do
+	for key in keys:gmatch("%S+") do black[key] = rgb(shade) end
+end
 Window = Rayfield:CreateWindow({
-    Name = "Auto Draw",
-    LoadingTitle = "Auto Draw",
-    LoadingSubtitle = "Spray Paint",
-    Theme = theme,
-    ToggleUIKeybind = Enum.KeyCode.K,
-    ShowText = "Auto Draw",
-    ConfigurationSaving = { Enabled = false },
-    KeySystem = false,
-    DisableRayfieldPrompts = true,
-    DisableBuildWarnings = true,
+	Name = "draw me", LoadingTitle = "draw me", LoadingSubtitle = "e",
+	Theme = black, ToggleUIKeybind = settings.key, ShowText = "draw me",
+	ConfigurationSaving = { Enabled = false }, KeySystem = false,
+	DisableRayfieldPrompts = true, DisableBuildWarnings = true,
 })
 
-local drawTab = Window:CreateTab("Auto Draw", "pencil")
-drawTab:CreateSection("Spray Paint")
-drawTab:CreateInput({
-    Name = "Search image",
-    PlaceholderText = "Enter image search text",
-    RemoveTextAfterFocusLost = false,
-    Callback = function(value) searchQuery = value end,
-})
-local searchDropdown
-local function updateResults(found)
-    results = found or {}
-    selected = nil
-    local options = {}
-    for i, item in ipairs(results) do
-        local title = tostring(item.title or ("Image " .. i)):gsub("[%c]", " ")
-        if #title > 55 then title = title:sub(1, 55) end
-        options[i] = string.format("%02d | %s", i, title)
-    end
-    if #options == 0 then options = { "No images found" } end
-    if searchDropdown then
-        pcall(function() searchDropdown:Refresh(options, true) end)
-    else
-        searchDropdown = drawTab:CreateDropdown({
-            Name = "Select image",
-            Options = options,
-            CurrentOption = { options[1] },
-            MultipleOptions = false,
-            Callback = function(value)
-                local label = type(value) == "table" and value[1] or value
-                local index = tonumber(tostring(label):match("^(%d+)"))
-                selected = index and results[index] or nil
-                if selected then
-                    picked = { url = selected.image, thumb = selected.thumbnail }
-                    log("selected: " .. tostring(selected.title or ("Image " .. index)))
-                end
-            end,
-        })
-    end
-    if #results > 0 then log("found " .. #results .. " images; select one from the list") end
+local drawTab = Window:CreateTab("Draw", "pencil")
+drawTab:CreateSection("Find a picture")
+drawTab:CreateButton({ Name = "Search Image on Internet", Callback = function() if gui.Enabled then closeSearch() else openSearch() end end })
+drawTab:CreateSection("Or paste a link")
+local pendingUrl = ""
+drawTab:CreateInput({ Name = "Image URL", PlaceholderText = "https://.../image.png", RemoveTextAfterFocusLost = false, Callback = function(v) pendingUrl = v if v ~= "" then picked = { url = v } end end })
+drawTab:CreateButton({ Name = "Draw from link", Callback = function() draw(pendingUrl) end })
+drawTab:CreateButton({ Name = "Stop drawing", Callback = function() job += 1 end })
+drawTab:CreateButton({ Name = "Remove picture", Callback = remove_picture })
+
+local opts = Window:CreateTab("Settings", "settings")
+local function toggle(name_, key)
+	opts:CreateToggle({ Name = name_, CurrentValue = settings[key], Callback = function(v) set(key, v) end })
 end
+opts:CreateDropdown({
+	Name = "Image fit", Options = { "Fit", "Fill", "Stretch" }, CurrentOption = { settings.fit }, MultipleOptions = false,
+	Callback = function(v) set("fit", type(v) == "table" and v[1] or v) end,
+})
+toggle("Black and white", "grayscale")
+toggle("Animated drawing", "animate")
+toggle("Keep picture while drawing", "keep")
+toggle("Notifications", "notify")
 
-drawTab:CreateButton({
-    Name = "Auto Draw",
-    Callback = function()
-        if searchQuery:match("^%s*$") then return log("enter an image search", true) end
-        log("searching images...")
-        task.spawn(function()
-            local ok, found = pcall(search_images, searchQuery, 0)
-            if not ok or not found or #found == 0 then
-                updateResults({})
-                return log("no images found; try another search", true)
-            end
-            updateResults(found)
-        end)
-    end,
-})
-drawTab:CreateInput({
-    Name = "Image URL",
-    PlaceholderText = "https://.../image.png",
-    RemoveTextAfterFocusLost = false,
-    Callback = function(value) pendingUrl = value end,
-})
-drawTab:CreateButton({
-    Name = "Spray Paint",
-    Callback = function()
-        if pendingUrl == "" then return log("paste an image URL first", true) end
-        picked = { url = pendingUrl }
-        draw(pendingUrl)
-    end,
-})
-drawTab:CreateButton({
-    Name = "Auto Draw selected",
-    Callback = function()
-        if not selected then return log("select an image first", true) end
-        draw(selected.image, selected.thumbnail, selected.width, selected.height)
-    end,
-})
-drawTab:CreateButton({ Name = "Stop Auto Draw", Callback = function() job += 1 log("stopped") end })
-drawTab:CreateButton({ Name = "Clear Spray Paint", Callback = remove_picture })
+-- always-visible button to hide and show the menu
+local toggleGui = Instance.new("ScreenGui")
+toggleGui.Name, toggleGui.ResetOnSpawn, toggleGui.DisplayOrder = "DrawMeToggle", false, 1000
+if not pcall(function() toggleGui.Parent = gethui and gethui() or game:GetService("CoreGui") end) then
+	toggleGui.Parent = game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui")
+end
+local menuBtn = Instance.new("TextButton")
+menuBtn.Text, menuBtn.Font, menuBtn.TextSize = "Menu", Enum.Font.GothamBold, 14
+menuBtn.Size, menuBtn.Position = UDim2.fromOffset(64, 36), UDim2.new(0, 10, 0.5, -18)
+menuBtn.BackgroundColor3, menuBtn.TextColor3 = Color3.new(0, 0, 0), Color3.new(1, 1, 1)
+menuBtn.BackgroundTransparency = 0.2
+Instance.new("UICorner", menuBtn).CornerRadius = UDim.new(0, 10)
+menuBtn.Parent = toggleGui
+-- drag to move it, tap to hide or show the menu
+local press, pressAt, buttonAt, moved
+menuBtn.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+		press, pressAt, buttonAt, moved = input, input.Position, menuBtn.Position, false
+	end
+end)
+UserInputService.InputChanged:Connect(function(input)
+	if press and (input == press or input.UserInputType == Enum.UserInputType.MouseMovement) then
+		local d = input.Position - pressAt
+		if d.Magnitude > 6 then moved = true end
+		if moved then
+			menuBtn.Position = UDim2.new(buttonAt.X.Scale, buttonAt.X.Offset + d.X, buttonAt.Y.Scale, buttonAt.Y.Offset + d.Y)
+		end
+	end
+end)
+UserInputService.InputEnded:Connect(function(input)
+	if not press or input.UserInputType ~= press.UserInputType then return end
+	press = nil
+	if not moved then
+		pcall(function() Rayfield:SetVisibility(not Rayfield:IsVisible()) end)
+	end
+end)
 
--- Snipping selection overlay is only shown while selecting an area; all controls remain in Rayfield.
+-- snipping tool
+local GuiService = game:GetService("GuiService")
+local busy = false
+
 local function show_ui(visible)
-    pcall(function() Rayfield:SetVisibility(visible) end)
+	toggleGui.Enabled = visible
+	if not visible then gui.Enabled = false end
+	pcall(function() Rayfield:SetVisibility(visible) end)
 end
 
+-- drag a box on screen; returns x, y, width, height (or nil if cancelled with Backspace)
 local function select_area(hint)
-    local overlay = Instance.new("ScreenGui")
-    overlay.Name, overlay.IgnoreGuiInset, overlay.DisplayOrder = "AutoDrawSelect", true, 2000
-    pcall(function() overlay.ScreenInsets = Enum.ScreenInsets.None end)
-    local parent = (gethui and gethui()) or Players.LocalPlayer:WaitForChild("PlayerGui")
-    overlay.Parent = parent
-    local shade = Instance.new("TextButton")
-    shade.Size, shade.Text, shade.AutoButtonColor, shade.Modal = UDim2.fromScale(1, 1), "", false, true
-    shade.BackgroundColor3, shade.BackgroundTransparency = Color3.new(0, 0, 0), 0.65
-    shade.Parent = overlay
-    local textLabel = Instance.new("TextLabel")
-    textLabel.Size, textLabel.Position, textLabel.BackgroundTransparency = UDim2.new(1, 0, 0, 30), UDim2.fromOffset(0, 60), 1
-    textLabel.Text, textLabel.TextColor3, textLabel.Font, textLabel.TextSize = hint .. "  (Backspace cancels)", Color3.new(1, 1, 1), Enum.Font.GothamBold, 18
-    textLabel.Parent = shade
-    local box = Instance.new("Frame")
-    box.BackgroundTransparency, box.Visible = 0.85, false
-    local stroke = Instance.new("UIStroke", box)
-    stroke.Color, stroke.Thickness = Color3.new(1, 1, 1), 2
-    box.Parent = shade
-    local start, finish, done, activeInput = nil, nil, false, nil
-    local function point(input)
-        local inset = GuiService:GetGuiInset()
-        return Vector2.new(input.Position.X + inset.X, input.Position.Y + inset.Y)
-    end
-    local function isPress(input)
-        return input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch
-    end
-    local function update()
-        box.Visible = true
-        box.Position = UDim2.fromOffset(math.min(start.X, finish.X), math.min(start.Y, finish.Y))
-        box.Size = UDim2.fromOffset(math.abs(finish.X - start.X), math.abs(finish.Y - start.Y))
-    end
-    local connections = {
-        shade.InputBegan:Connect(function(input)
-            if isPress(input) then activeInput, start, finish = input, point(input), point(input) end
-        end),
-        UserInputService.InputChanged:Connect(function(input)
-            if start and (input == activeInput or input.UserInputType == Enum.UserInputType.MouseMovement) then finish = point(input); update() end
-        end),
-        UserInputService.InputEnded:Connect(function(input)
-            if start and isPress(input) then finish = point(input); done = true end
-        end),
-        UserInputService.InputBegan:Connect(function(input)
-            if input.KeyCode == Enum.KeyCode.Backspace then start, done = nil, true end
-        end),
-    }
-    while not done do task.wait() end
-    for _, connection in ipairs(connections) do connection:Disconnect() end
-    local screen = shade.AbsoluteSize
-    overlay:Destroy()
-    if not start then return nil end
-    local x, y = math.min(start.X, finish.X), math.min(start.Y, finish.Y)
-    local w, h = math.abs(finish.X - start.X), math.abs(finish.Y - start.Y)
-    if w < 10 or h < 10 then return nil end
-    return x, y, w, h, screen
+	local overlay = Instance.new("ScreenGui")
+	overlay.Name, overlay.IgnoreGuiInset, overlay.DisplayOrder = "DrawMeSelect", true, 2000
+	pcall(function() overlay.ScreenInsets = Enum.ScreenInsets.None end)
+	overlay.Parent = toggleGui.Parent
+	local shade = Instance.new("TextButton")
+	shade.Size, shade.Text, shade.AutoButtonColor, shade.Modal = UDim2.fromScale(1, 1), "", false, true
+	shade.BackgroundColor3, shade.BackgroundTransparency = Color3.new(0, 0, 0), 0.65
+	shade.Parent = overlay
+	local text = Instance.new("TextLabel")
+	text.Size, text.Position, text.BackgroundTransparency = UDim2.new(1, 0, 0, 30), UDim2.fromOffset(0, 60), 1
+	text.Text, text.TextColor3, text.Font, text.TextSize = hint .. "  (Backspace cancels)", Color3.new(1, 1, 1), Enum.Font.GothamBold, 18
+	text.Parent = shade
+	local box = Instance.new("Frame")
+	box.BackgroundTransparency, box.Visible = 0.85, false
+	local stroke = Instance.new("UIStroke", box)
+	stroke.Color, stroke.Thickness = Color3.new(1, 1, 1), 2
+	box.Parent = shade
+
+	local start, finish, done, activeInput = nil, nil, false, nil
+	local function point(input)
+		local inset = GuiService:GetGuiInset()
+		return Vector2.new(input.Position.X + inset.X, input.Position.Y + inset.Y)
+	end
+	local function isPress(input)
+		return input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch
+	end
+	local function update()
+		box.Visible = true
+		box.Position = UDim2.fromOffset(math.min(start.X, finish.X), math.min(start.Y, finish.Y))
+		box.Size = UDim2.fromOffset(math.abs(finish.X - start.X), math.abs(finish.Y - start.Y))
+	end
+	local connections = {
+		shade.InputBegan:Connect(function(input)
+			if isPress(input) then activeInput, start, finish = input, point(input), point(input) end
+		end),
+		UserInputService.InputChanged:Connect(function(input)
+			if start and (input == activeInput or input.UserInputType == Enum.UserInputType.MouseMovement) then
+				finish = point(input)
+				update()
+			end
+		end),
+		UserInputService.InputEnded:Connect(function(input)
+			if start and isPress(input) then finish = point(input) done = true end
+		end),
+		UserInputService.InputBegan:Connect(function(input)
+			if input.KeyCode == Enum.KeyCode.Backspace then start, done = nil, true end
+		end),
+	}
+	while not done do task.wait() end
+	for _, c in ipairs(connections) do c:Disconnect() end
+	local screen = shade.AbsoluteSize
+	overlay:Destroy()
+	if not start then return nil end
+	local x, y = math.min(start.X, finish.X), math.min(start.Y, finish.Y)
+	local w, h = math.abs(finish.X - start.X), math.abs(finish.Y - start.Y)
+	if w < 10 or h < 10 then return nil end
+	return x, y, w, h, screen
 end
 
 local function snip()
-    local x, y, w, h, screen = select_area("Select the area to Auto Draw")
-    if not x then return log("selection cancelled") end
-    task.wait(0.2)
-    local id
-    game:GetService("CaptureService"):CaptureScreenshot(function(content) id = content end)
-    local started = os.clock()
-    while not id and os.clock() - started < 6 do task.wait() end
-    if not id then return log("screenshot failed", true) end
-    local shot = game:GetService("AssetService"):CreateEditableImageAsync(Content.fromUri(id))
-    local rx, ry = shot.Size.X / screen.X, shot.Size.Y / screen.Y
-    local px, py = math.floor(x * rx), math.floor(y * ry)
-    local pw = math.max(1, math.min(math.floor(w * rx), math.floor(shot.Size.X) - px))
-    local ph = math.max(1, math.min(math.floor(h * ry), math.floor(shot.Size.Y) - py))
-    local data = shot:ReadPixelsBuffer(Vector2.new(px, py), Vector2.new(pw, ph))
-    shot:Destroy()
-    local image = { Width = pw, Height = ph }
-    function image:GetPixel(ix, iy)
-        local p = ((iy - 1) * pw + ix - 1) * 4
-        return Color3.fromRGB(buffer.readu8(data, p), buffer.readu8(data, p + 1), buffer.readu8(data, p + 2)), 1
-    end
-    picked = { image = image }
-    draw(image)
+	local x, y, w, h, screen = select_area("Drag over what you want to copy")
+	if not x then return log("snip cancelled") end
+	task.wait(0.2)
+	local id
+	game:GetService("CaptureService"):CaptureScreenshot(function(content) id = content end)
+	local started = os.clock()
+	while not id and os.clock() - started < 6 do task.wait() end
+	if not id then return log("screenshot failed", true) end
+	local shot = game:GetService("AssetService"):CreateEditableImageAsync(Content.fromUri(id))
+	local rx, ry = shot.Size.X / screen.X, shot.Size.Y / screen.Y
+	local px, py = math.floor(x * rx), math.floor(y * ry)
+	local pw = math.max(1, math.min(math.floor(w * rx), math.floor(shot.Size.X) - px))
+	local ph = math.max(1, math.min(math.floor(h * ry), math.floor(shot.Size.Y) - py))
+	local data = shot:ReadPixelsBuffer(Vector2.new(px, py), Vector2.new(pw, ph))
+	shot:Destroy()
+	local image = { Width = pw, Height = ph }
+	function image:GetPixel(ix, iy)
+		local p = ((iy - 1) * pw + ix - 1) * 4
+		return Color3.fromRGB(buffer.readu8(data, p), buffer.readu8(data, p + 1), buffer.readu8(data, p + 2)), 1
+	end
+	picked = { image = image }
+	log("snipped! now press Draw snip / picture")
 end
 
-drawTab:CreateButton({
-    Name = "Spray Paint screen selection",
-    Callback = function()
-        if busy then return end
-        busy = true
-        task.spawn(function()
-            show_ui(false)
-            local ok, err = pcall(snip)
-            show_ui(true)
-            busy = false
-            if not ok then log("snip failed: " .. tostring(err), true) end
-        end)
-    end,
-})
-
-local opts = Window:CreateTab("Spray Paint", "settings")
-opts:CreateSection("Auto Draw settings")
-opts:CreateDropdown({
-    Name = "Image fit",
-    Options = { "Fit", "Fill", "Stretch" },
-    CurrentOption = { settings.fit },
-    MultipleOptions = false,
-    Callback = function(value) set("fit", type(value) == "table" and value[1] or value) end,
-})
-local function toggle(name, key)
-    opts:CreateToggle({ Name = name, CurrentValue = settings[key], Callback = function(value) set(key, value) end })
+-- one tool at a time, and always bring the menu back
+local function run_tool(tool)
+	if busy then return end
+	busy = true
+	task.spawn(function()
+		show_ui(false)
+		local good, err = pcall(tool)
+		show_ui(true)
+		busy = false
+		if not good then log("failed: " .. tostring(err), true) end
+	end)
 end
-toggle("Black and white", "grayscale")
-toggle("Animated Auto Draw", "animate")
-toggle("Keep Spray Paint visible", "keep")
-toggle("Notifications", "notify")
-opts:CreateSlider({
-    Name = "Auto Draw speed",
-    Range = { 1, 64 },
-    Increment = 1,
-    Suffix = " rows",
-    CurrentValue = settings.speed,
-    Callback = function(value) set("speed", value) end,
-})
-opts:CreateKeybind({
-    Name = "Toggle Auto Draw UI",
-    CurrentKeybind = "K",
-    HoldToInteract = false,
-    Callback = function() pcall(function() Rayfield:SetVisibility(not Rayfield:IsVisible()) end) end,
-})
 
-log("Auto Draw loaded")
+drawTab:CreateSection("Snipping tool")
+drawTab:CreateButton({ Name = "Snip the screen", Callback = function() run_tool(snip) end })
+drawTab:CreateButton({ Name = "Draw snip / picture", Callback = function()
+	if not picked then return log("snip or choose a picture first", true) end
+	draw(picked.image or picked.url, picked.thumb)
+end })
